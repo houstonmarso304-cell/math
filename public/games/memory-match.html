@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pattern Match</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #0f172a; color: #f8fafc;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden; user-select: none;
+    }
+    .wrap {
+      width: 100%; max-width: 440px; padding: 16px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .hud {
+      display: flex; justify-content: space-between; align-items: center;
+      background: #1e293b; border: 1px solid #334155; border-radius: 10px;
+      padding: 10px 16px; font-size: 14px; font-variant-numeric: tabular-nums;
+    }
+    .stats { display: flex; gap: 16px; }
+    .lbl { color: #94a3b8; font-size: 12px; margin-right: 4px; }
+    .btn {
+      background: #334155; color: #f8fafc; border: none; border-radius: 6px;
+      padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+    }
+    .card {
+      aspect-ratio: 1 / 1; border-radius: 10px; border: 1px solid #334155;
+      background: #1e293b; color: #f8fafc; font-size: 26px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .card.flipped { background: #0f172a; border-color: #38bdf8; }
+    .card.matched { background: #064e3b; border-color: #10b981; color: #6ee7b7; cursor: default; }
+    .msg { text-align: center; font-size: 13px; color: #cbd5e1; min-height: 20px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hud">
+      <div class="stats">
+        <div><span class="lbl">Moves</span><strong id="moves">0</strong></div>
+        <div><span class="lbl">Pairs</span><strong id="pairs">0/8</strong></div>
+        <div><span class="lbl">Best</span><strong id="best">-</strong></div>
+      </div>
+      <button id="resetBtn" class="btn" type="button">New Board</button>
+    </div>
+    <div id="grid" class="grid"></div>
+    <div id="msg" class="msg">Match all 8 geometric pairs in as few moves as possible.</div>
+  </div>
+  <script>
+    const SYMBOLS = ['◆', '▲', '●', '★', '■', '✦', '◉', '❖'];
+    const gridEl = document.getElementById('grid');
+    const movesEl = document.getElementById('moves');
+    const pairsEl = document.getElementById('pairs');
+    const bestEl = document.getElementById('best');
+    const msgEl = document.getElementById('msg');
+    const resetBtn = document.getElementById('resetBtn');
+
+    let best = localStorage.getItem('av_mem_best');
+    if (best) bestEl.textContent = best;
+
+    let cards, open = [], lock = false, moves = 0, matched = 0;
+
+    function init() {
+      const deck = [...SYMBOLS, ...SYMBOLS].sort(() => Math.random() - 0.5);
+      cards = deck.map((sym, idx) => ({ idx, sym, flipped: false, done: false }));
+      open = []; lock = false; moves = 0; matched = 0;
+      movesEl.textContent = '0'; pairsEl.textContent = '0/8';
+      msgEl.textContent = 'Match all 8 geometric pairs in as few moves as possible.';
+      render();
+    }
+
+    function flip(i) {
+      if (lock || cards[i].flipped || cards[i].done) return;
+      cards[i].flipped = true;
+      open.push(i);
+      render();
+
+      if (open.length === 2) {
+        moves++; movesEl.textContent = moves;
+        const [a, b] = open;
+        if (cards[a].sym === cards[b].sym) {
+          cards[a].done = true; cards[b].done = true;
+          matched++; pairsEl.textContent = `${matched}/8`;
+          open = [];
+          render();
+          if (matched === 8) {
+            if (!best || moves < Number(best)) {
+              best = String(moves);
+              localStorage.setItem('av_mem_best', best);
+              bestEl.textContent = best;
+            }
+            msgEl.textContent = `Board cleared in ${moves} moves!`;
+          }
+        } else {
+          lock = true;
+          setTimeout(() => {
+            cards[a].flipped = false; cards[b].flipped = false;
+            open = []; lock = false;
+            render();
+          }, 550);
+        }
+      }
+    }
+
+    function render() {
+      gridEl.innerHTML = '';
+      cards.forEach((c, i) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'card' + (c.done ? ' matched' : c.flipped ? ' flipped' : '');
+        btn.textContent = (c.flipped || c.done) ? c.sym : '·';
+        btn.addEventListener('click', () => flip(i));
+        gridEl.appendChild(btn);
+      });
+    }
+
+    resetBtn.addEventListener('click', init);
+    init();
+  </script>
+</body>
+</html>
