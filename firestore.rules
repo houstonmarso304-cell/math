@@ -1,0 +1,254 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(name) {
+      return name is string && name.size() >= 3 && name.size() <= 20 && name.matches('^[a-zA-Z0-9_]+$');
+    }
+
+    function isValidUsernameLower(name) {
+      return name is string && name.size() >= 3 && name.size() <= 20 && name.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'username', 'usernameLower', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'usernameLower', 'createdAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidUsername(data.username)
+        && isValidUsernameLower(data.usernameLower)
+        && data.username.lower() == data.usernameLower
+        && data.createdAt == request.time;
+    }
+
+    function isValidUsernameClaim(data, usernameLower) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'createdAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && isValidUsername(data.username)
+        && isValidUsernameLower(usernameLower)
+        && data.username.lower() == usernameLower
+        && data.createdAt == request.time;
+    }
+
+    function isValidMessagePayload(data) {
+      return data.keys().hasAll(['authorId', 'authorName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt'])
+        && data.authorId is string
+        && data.authorId == request.auth.uid
+        && isValidUsername(data.authorName)
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 500
+        && data.createdAt == request.time;
+    }
+
+    function isValidParty(data) {
+      return data.keys().hasAll(['name', 'kind', 'ownerId', 'joinCode', 'createdAt'])
+        && data.keys().hasOnly(['name', 'kind', 'ownerId', 'joinCode', 'createdAt'])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 48
+        && data.kind is string
+        && (data.kind == 'party' || data.kind == 'dm')
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.joinCode is string
+        && data.joinCode.size() >= 2
+        && data.joinCode.size() <= 12
+        && data.joinCode.matches('^[A-Z0-9]+$')
+        && data.createdAt == request.time;
+    }
+
+    function isValidPartyMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'username', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'role', 'joinedAt'])
+        && data.uid is string
+        && data.uid == memberUid
+        && isValidUsername(data.username)
+        && data.role is string
+        && (data.role == 'owner' || data.role == 'member')
+        && data.joinedAt == request.time;
+    }
+
+    function isValidPartyCodeLookup(data, code) {
+      return data.keys().hasAll(['partyId', 'partyName', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['partyId', 'partyName', 'ownerId', 'createdAt'])
+        && isValidId(data.partyId)
+        && data.partyName is string
+        && data.partyName.size() >= 1
+        && data.partyName.size() <= 48
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && code is string
+        && code.size() >= 4
+        && code.size() <= 12
+        && code.matches('^[A-Z0-9]+$')
+        && data.createdAt == request.time;
+    }
+
+    function isValidUserPartyIndex(data, partyId) {
+      return data.keys().hasAll(['partyId', 'partyName', 'kind', 'joinCode', 'joinedAt'])
+        && data.keys().hasOnly(['partyId', 'partyName', 'kind', 'joinCode', 'joinedAt'])
+        && isValidId(data.partyId)
+        && data.partyId == partyId
+        && data.partyName is string
+        && data.partyName.size() >= 1
+        && data.partyName.size() <= 48
+        && data.kind is string
+        && (data.kind == 'party' || data.kind == 'dm')
+        && data.joinCode is string
+        && data.joinCode.size() >= 2
+        && data.joinCode.size() <= 12
+        && data.joinCode.matches('^[A-Z0-9]+$')
+        && data.joinedAt == request.time;
+    }
+
+    function isPartyMember(partyId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/parties/$(partyId)/members/$(request.auth.uid));
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && existsAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower));
+      allow update, delete: if false;
+    }
+
+    match /usernames/{usernameLower} {
+      allow get: if isSignedIn() && isValidUsernameLower(usernameLower);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidUsernameLower(usernameLower)
+        && isValidUsernameClaim(incoming(), usernameLower);
+      allow update, delete: if false;
+    }
+
+    match /globalMessages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId);
+      allow list: if isSignedIn()
+        && existing().authorId is string
+        && existing().text is string;
+      allow create: if isSignedIn()
+        && isValidId(messageId)
+        && isValidMessagePayload(incoming())
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username == incoming().authorName;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(messageId)
+        && existing().authorId == request.auth.uid;
+    }
+
+    match /partyCodes/{joinCode} {
+      allow get: if isSignedIn() && joinCode is string && joinCode.size() >= 4 && joinCode.size() <= 12 && joinCode.matches('^[A-Z0-9]+$');
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidPartyCodeLookup(incoming(), joinCode)
+        && existsAfter(/databases/$(database)/documents/parties/$(incoming().partyId))
+        && getAfter(/databases/$(database)/documents/parties/$(incoming().partyId)).data.ownerId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /parties/{partyId} {
+      allow get: if isSignedIn() && isValidId(partyId) && (existing().kind == 'party' || isPartyMember(partyId));
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(partyId)
+        && isValidParty(incoming())
+        && existsAfter(/databases/$(database)/documents/parties/$(partyId)/members/$(request.auth.uid));
+      allow update, delete: if false;
+
+      match /members/{memberUid} {
+        allow get: if isPartyMember(partyId) && isValidId(memberUid);
+        allow list: if isPartyMember(partyId)
+          && existing().uid is string;
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(memberUid)
+          && isValidPartyMember(incoming(), memberUid)
+          && (
+            (memberUid == request.auth.uid && incoming().role == 'owner' && getAfter(/databases/$(database)/documents/parties/$(partyId)).data.ownerId == request.auth.uid)
+            || (memberUid == request.auth.uid && incoming().role == 'member' && exists(/databases/$(database)/documents/parties/$(partyId)) && get(/databases/$(database)/documents/parties/$(partyId)).data.kind == 'party')
+            || (incoming().role == 'member' && existsAfter(/databases/$(database)/documents/parties/$(partyId)) && getAfter(/databases/$(database)/documents/parties/$(partyId)).data.ownerId == request.auth.uid)
+          );
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(memberUid)
+          && (
+            memberUid == request.auth.uid
+            || get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId == request.auth.uid
+          );
+      }
+
+      match /messages/{messageId} {
+        allow get: if isPartyMember(partyId) && isValidId(messageId);
+        allow list: if isPartyMember(partyId)
+          && existing().authorId is string
+          && existing().text is string;
+        allow create: if isPartyMember(partyId)
+          && isValidId(messageId)
+          && isValidMessagePayload(incoming())
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username == incoming().authorName;
+        allow update: if false;
+        allow delete: if isPartyMember(partyId)
+          && isValidId(messageId)
+          && (
+            existing().authorId == request.auth.uid
+            || get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId == request.auth.uid
+          );
+      }
+    }
+
+    match /userParties/{userId}/rooms/{partyId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(partyId) && userId == request.auth.uid;
+      allow list: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && existing().partyId is string;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidId(partyId)
+        && isValidUserPartyIndex(incoming(), partyId)
+        && existsAfter(/databases/$(database)/documents/parties/$(partyId)/members/$(userId))
+        && (
+          userId == request.auth.uid
+          || (
+            existsAfter(/databases/$(database)/documents/parties/$(partyId))
+            && getAfter(/databases/$(database)/documents/parties/$(partyId)).data.ownerId == request.auth.uid
+          )
+        );
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(userId)
+        && isValidId(partyId)
+        && userId == request.auth.uid;
+    }
+  }
+}

@@ -1,3 +1,26 @@
+import {
+  signUpWithUsername,
+  signInWithUsername,
+  signOutAccount,
+  fetchUserProfile,
+  subscribeAuth,
+} from './firebase.js';
+import {
+  subscribeGlobalMessages,
+  sendGlobalMessage,
+  deleteGlobalMessage,
+  subscribeUserRooms,
+  subscribePartyMessages,
+  subscribePartyMembers,
+  sendPartyMessage,
+  deletePartyMessage,
+  createPartyRoom,
+  joinPartyByCode,
+  startDirectMessage,
+  inviteUserToParty,
+  leavePartyRoom,
+} from './chat.js';
+
 const FAVORITES_KEY = 'arcadevault_favorites';
 const RECENT_KEY = 'arcadevault_recent';
 const CUSTOM_GAMES_KEY = 'arcadevault_custom_games';
@@ -193,7 +216,177 @@ const state = {
   reloadKey: 0,
   jsonError: '',
   copied: false,
+  // Auth & Messaging state
+  authReady: false,
+  user: null,
+  userProfile: null,
+  authMode: 'signin',
+  authBusy: false,
+  authError: '',
+  authUsername: '',
+  authPassword: '',
+  activeRoomId: 'global',
+  rooms: [],
+  messages: [],
+  members: [],
+  messagesLoading: false,
+  chatError: '',
+  chatSuccess: '',
+  roomActionBusy: false,
+  dmUsernameInput: '',
+  partyNameInput: '',
+  joinCodeInput: '',
+  inviteUsernameInput: '',
+  messageDraft: '',
+  copiedCode: false,
 };
+
+let unsubRooms = null;
+let unsubMessages = null;
+let unsubMembers = null;
+let subscribedRoomKey = null;
+
+function readableError(err, fallback) {
+  if (!err) return fallback;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(msg);
+      if (parsed && typeof parsed.error === 'string') {
+        if (parsed.error.toLowerCase().includes('permission')) {
+          return 'Permission denied for this action.';
+        }
+        return parsed.error;
+      }
+    } catch {
+      return fallback;
+    }
+  }
+  return msg || fallback;
+}
+
+function cleanupMessageStream() {
+  if (unsubMessages) {
+    unsubMessages();
+    unsubMessages = null;
+  }
+  if (unsubMembers) {
+    unsubMembers();
+    unsubMembers = null;
+  }
+  subscribedRoomKey = null;
+}
+
+function cleanupAllChat() {
+  if (unsubRooms) {
+    unsubRooms();
+    unsubRooms = null;
+  }
+  cleanupMessageStream();
+  state.rooms = [];
+  state.messages = [];
+  state.members = [];
+  state.messagesLoading = false;
+  state.activeRoomId = 'global';
+}
+
+function syncChatSubscriptions() {
+  const shouldBeActive =
+    state.authReady &&
+    Boolean(state.userProfile) &&
+    state.activeTab === 'messages' &&
+    !state.activeGameId;
+
+  if (!shouldBeActive) {
+    cleanupAllChat();
+    return;
+  }
+
+  if (!unsubRooms) {
+    unsubRooms = subscribeUserRooms(
+      state.userProfile.uid,
+      (rooms) => {
+        state.rooms = rooms;
+        if (
+          state.activeRoomId !== 'global' &&
+          !rooms.some((r) => r.partyId === state.activeRoomId)
+        ) {
+          state.activeRoomId = 'global';
+          syncChatSubscriptions();
+        }
+        if (document.getElementById('chatRoomList')) {
+          patchChatRoomsDOM();
+        } else {
+          render();
+        }
+      },
+      (err) => {
+        state.chatError = readableError(err, 'Unable to load your rooms.');
+        render();
+      }
+    );
+  }
+
+  if (subscribedRoomKey !== state.activeRoomId) {
+    cleanupMessageStream();
+    subscribedRoomKey = state.activeRoomId;
+    state.messages = [];
+    state.members = [];
+    state.messagesLoading = true;
+
+    if (state.activeRoomId === 'global') {
+      unsubMessages = subscribeGlobalMessages(
+        (msgs) => {
+          state.messages = msgs;
+          state.messagesLoading = false;
+          if (document.getElementById('chatFeed')) {
+            patchChatFeedDOM();
+          } else {
+            render();
+          }
+        },
+        (err) => {
+          state.messagesLoading = false;
+          state.chatError = readableError(err, 'Unable to load global messages.');
+          render();
+        }
+      );
+    } else {
+      const targetPartyId = state.activeRoomId;
+      unsubMessages = subscribePartyMessages(
+        targetPartyId,
+        (msgs) => {
+          state.messages = msgs;
+          state.messagesLoading = false;
+          if (document.getElementById('chatFeed')) {
+            patchChatFeedDOM();
+          } else {
+            render();
+          }
+        },
+        (err) => {
+          state.messagesLoading = false;
+          state.chatError = readableError(err, 'Unable to load room messages.');
+          render();
+        }
+      );
+      unsubMembers = subscribePartyMembers(
+        targetPartyId,
+        (members) => {
+          state.members = members;
+          if (document.getElementById('chatMembersStrip')) {
+            patchChatMembersDOM();
+          } else {
+            render();
+          }
+        },
+        (err) => {
+          state.chatError = readableError(err, 'Unable to load room members.');
+        }
+      );
+    }
+  }
+}
 
 const mainEl = document.getElementById('mainContent');
 const footerCountEl = document.getElementById('footerCount');
@@ -227,6 +420,7 @@ function playGame(game) {
   state.reloadKey = 0;
   state.recentIds = [game.id, ...state.recentIds.filter((id) => id !== game.id)].slice(0, 8);
   writeStoredList(RECENT_KEY, state.recentIds);
+  syncChatSubscriptions();
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -234,6 +428,9 @@ function playGame(game) {
 function selectTab(tab) {
   state.activeTab = tab;
   state.activeGameId = null;
+  state.chatError = '';
+  state.chatSuccess = '';
+  syncChatSubscriptions();
   render();
 }
 
@@ -295,6 +492,7 @@ function renderPlayer(game, allGames) {
           className: 'dark-btn',
           onClick: () => {
             state.activeGameId = null;
+            syncChatSubscriptions();
             render();
           },
         },
@@ -753,16 +951,686 @@ function renderLibrary(allGames) {
   return nodes;
 }
 
+function formatMessageTime(ts) {
+  if (!ts || typeof ts.toDate !== 'function') return 'Just now';
+  try {
+    return ts.toDate().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+function buildMessageNodes() {
+  if (state.messagesLoading) {
+    return [el('div', { className: 'chat-empty', textContent: 'Loading messages...' })];
+  }
+  if (state.messages.length === 0) {
+    return [
+      el('div', {
+        className: 'chat-empty',
+        textContent:
+          state.activeRoomId === 'global'
+            ? 'No messages in Everybody yet. Say hello to start the conversation.'
+            : 'No messages in this room yet. Send the first message below.',
+      }),
+    ];
+  }
+
+  const activeRoom = state.rooms.find((r) => r.partyId === state.activeRoomId) || null;
+  const currentUid = state.userProfile?.uid;
+
+  return state.messages.map((msg) => {
+    const isMine = msg.authorId === currentUid;
+    const isOwner = Boolean(
+      activeRoom &&
+        state.members.some((m) => m.uid === currentUid && m.role === 'owner')
+    );
+    const canDelete = isMine || (state.activeRoomId !== 'global' && isOwner);
+
+    return el('article', { className: `chat-msg ${isMine ? 'mine' : ''}` }, [
+      el('div', { className: 'chat-msg-head' }, [
+        el('span', { className: 'chat-msg-author', textContent: `@${msg.authorName}` }),
+        el('div', { className: 'chat-msg-meta' }, [
+          el('span', { className: 'tabular-nums', textContent: formatMessageTime(msg.createdAt) }),
+          canDelete
+            ? el('button', {
+                type: 'button',
+                className: 'chat-del-btn',
+                textContent: 'Delete',
+                onClick: async () => {
+                  state.chatError = '';
+                  try {
+                    if (state.activeRoomId === 'global') {
+                      await deleteGlobalMessage(msg.id);
+                    } else {
+                      await deletePartyMessage(state.activeRoomId, msg.id);
+                    }
+                  } catch (err) {
+                    state.chatError = readableError(err, 'Could not delete message.');
+                    render();
+                  }
+                },
+              })
+            : null,
+        ]),
+      ]),
+      el('div', { className: 'chat-msg-body', textContent: msg.text }),
+    ]);
+  });
+}
+
+function patchChatFeedDOM() {
+  const feed = document.getElementById('chatFeed');
+  if (!feed) return;
+  const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;
+  feed.replaceChildren(...buildMessageNodes());
+  if (nearBottom || state.messages.length <= 20) {
+    feed.scrollTop = feed.scrollHeight;
+  }
+}
+
+function buildRoomListNodes() {
+  const items = [
+    el(
+      'button',
+      {
+        type: 'button',
+        className: `room-btn ${state.activeRoomId === 'global' ? 'active' : ''}`,
+        onClick: () => {
+          state.activeRoomId = 'global';
+          state.chatError = '';
+          state.chatSuccess = '';
+          syncChatSubscriptions();
+          render();
+        },
+      },
+      [
+        el('span', { className: 'room-btn-title', textContent: 'Everybody' }),
+        el('span', { className: 'room-btn-kind', textContent: 'PUBLIC' }),
+      ]
+    ),
+  ];
+
+  for (const room of state.rooms) {
+    items.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `room-btn ${state.activeRoomId === room.partyId ? 'active' : ''}`,
+          onClick: () => {
+            state.activeRoomId = room.partyId;
+            state.chatError = '';
+            state.chatSuccess = '';
+            syncChatSubscriptions();
+            render();
+          },
+        },
+        [
+          el('span', {
+            className: 'room-btn-title',
+            textContent: room.kind === 'dm' ? `@${room.partyName}` : room.partyName,
+          }),
+          el('span', {
+            className: 'room-btn-kind',
+            textContent: room.kind === 'dm' ? 'DM' : room.joinCode || 'PARTY',
+          }),
+        ]
+      )
+    );
+  }
+
+  return items;
+}
+
+function patchChatRoomsDOM() {
+  const listEl = document.getElementById('chatRoomList');
+  if (!listEl) return;
+  listEl.replaceChildren(...buildRoomListNodes());
+}
+
+function buildMembersSummaryText() {
+  if (state.members.length === 0) return 'Loading members...';
+  const handles = state.members.map((m) => `@${m.username}${m.role === 'owner' ? ' (owner)' : ''}`);
+  return `Members (${state.members.length}): ${handles.join(' · ')}`;
+}
+
+function patchChatMembersDOM() {
+  const strip = document.getElementById('chatMembersText');
+  if (!strip) return;
+  strip.textContent = buildMembersSummaryText();
+  const activeRoom = state.rooms.find((r) => r.partyId === state.activeRoomId) || null;
+  const isOwner = Boolean(
+    activeRoom &&
+      activeRoom.kind === 'party' &&
+      state.members.some((m) => m.uid === state.userProfile?.uid && m.role === 'owner')
+  );
+  const stripContainer = document.getElementById('chatMembersStrip');
+  if (isOwner && stripContainer && !stripContainer.querySelector('form')) {
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+      render();
+    }
+  }
+}
+
+function renderAuthView() {
+  const isSignup = state.authMode === 'signup';
+  const usernameInput = el('input', {
+    id: 'auth-username',
+    type: 'text',
+    className: 'field-input mono',
+    placeholder: 'player_one',
+    autocomplete: 'username',
+    minlength: '3',
+    maxlength: '20',
+    value: state.authUsername,
+    required: true,
+  });
+  usernameInput.addEventListener('input', (e) => {
+    state.authUsername = e.target.value;
+  });
+
+  const passwordInput = el('input', {
+    id: 'auth-password',
+    type: 'password',
+    className: 'field-input',
+    placeholder: 'At least 6 characters',
+    autocomplete: isSignup ? 'new-password' : 'current-password',
+    minlength: '6',
+    value: state.authPassword,
+    required: true,
+  });
+  passwordInput.addEventListener('input', (e) => {
+    state.authPassword = e.target.value;
+  });
+
+  const form = el(
+    'form',
+    {
+      className: 'form-stack',
+      onSubmit: async (e) => {
+        e.preventDefault();
+        if (state.authBusy) return;
+        state.authError = '';
+        state.authBusy = true;
+        render();
+        try {
+          const profile = isSignup
+            ? await signUpWithUsername(state.authUsername, state.authPassword)
+            : await signInWithUsername(state.authUsername, state.authPassword);
+          state.userProfile = profile;
+          state.authPassword = '';
+          state.authError = '';
+        } catch (err) {
+          state.authError = readableError(err, 'Authentication failed.');
+        } finally {
+          state.authBusy = false;
+          syncChatSubscriptions();
+          render();
+        }
+      },
+    },
+    [
+      el('div', {}, [
+        el('label', { for: 'auth-username', className: 'field-label', textContent: 'Username' }),
+        usernameInput,
+        el('p', {
+          className: 'field-hint',
+          textContent: '3 to 20 characters (letters, numbers, underscores). No email or phone needed.',
+        }),
+      ]),
+      el('div', {}, [
+        el('label', { for: 'auth-password', className: 'field-label', textContent: 'Password' }),
+        passwordInput,
+      ]),
+      state.authError
+        ? el('div', { className: 'status-banner error', role: 'alert', textContent: state.authError })
+        : null,
+      el('button', {
+        type: 'submit',
+        className: 'btn-primary',
+        style: 'width:100%;',
+        disabled: state.authBusy,
+        textContent: state.authBusy
+          ? isSignup
+            ? 'Creating account...'
+            : 'Signing in...'
+          : isSignup
+            ? 'Create Account'
+            : 'Sign In',
+      }),
+    ]
+  );
+
+  return el('section', { className: 'auth-shell' }, [
+    el('div', { className: 'auth-card' }, [
+      el('div', { className: 'auth-header' }, [
+        el('h1', { className: 'auth-title', textContent: 'Player Account & Messaging' }),
+        el('p', {
+          className: 'auth-sub',
+          textContent:
+            'Sign in with just a username and password to chat with everybody or message friends in private DMs and parties.',
+        }),
+      ]),
+      el('div', { className: 'auth-tabs', role: 'tablist' }, [
+        el('button', {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': String(!isSignup),
+          className: `auth-tab-btn ${!isSignup ? 'active' : ''}`,
+          textContent: 'Sign In',
+          onClick: () => {
+            state.authMode = 'signin';
+            state.authError = '';
+            render();
+          },
+        }),
+        el('button', {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': String(isSignup),
+          className: `auth-tab-btn ${isSignup ? 'active' : ''}`,
+          textContent: 'Create Account',
+          onClick: () => {
+            state.authMode = 'signup';
+            state.authError = '';
+            render();
+          },
+        }),
+      ]),
+      form,
+    ]),
+  ]);
+}
+
+function renderMessagesPanel() {
+  if (!state.authReady) {
+    return el('div', { className: 'state-box' }, [
+      el('h2', { textContent: 'Checking account session...' }),
+      el('p', { textContent: 'Connecting to your ArcadeVault profile.' }),
+    ]);
+  }
+
+  if (!state.userProfile) {
+    return renderAuthView();
+  }
+
+  const activeRoom =
+    state.activeRoomId === 'global'
+      ? null
+      : state.rooms.find((r) => r.partyId === state.activeRoomId) || null;
+  const isGlobal = !activeRoom;
+  const isCurrentUserOwner = Boolean(
+    activeRoom &&
+      state.members.some((m) => m.uid === state.userProfile.uid && m.role === 'owner')
+  );
+
+  // Sidebar forms
+  const dmInput = el('input', {
+    type: 'text',
+    className: 'field-input mono',
+    placeholder: 'Friend username...',
+    'aria-label': 'Start private DM by username',
+    value: state.dmUsernameInput,
+  });
+  dmInput.addEventListener('input', (e) => {
+    state.dmUsernameInput = e.target.value;
+  });
+
+  const partyInput = el('input', {
+    type: 'text',
+    className: 'field-input',
+    placeholder: 'Party name...',
+    'aria-label': 'Create party name',
+    maxlength: '48',
+    value: state.partyNameInput,
+  });
+  partyInput.addEventListener('input', (e) => {
+    state.partyNameInput = e.target.value;
+  });
+
+  const joinInput = el('input', {
+    type: 'text',
+    className: 'field-input mono',
+    placeholder: '6-char code...',
+    'aria-label': 'Join party by code',
+    maxlength: '12',
+    value: state.joinCodeInput,
+  });
+  joinInput.addEventListener('input', (e) => {
+    state.joinCodeInput = e.target.value;
+  });
+
+  const sidebar = el('aside', { className: 'chat-sidebar' }, [
+    el('div', { className: 'account-row' }, [
+      el('div', {}, [
+        el('div', { className: 'account-handle', textContent: `@${state.userProfile.username}` }),
+        el('div', { className: 'account-meta', textContent: 'Username account' }),
+      ]),
+      el('button', {
+        type: 'button',
+        className: 'dark-btn',
+        textContent: 'Sign Out',
+        onClick: async () => {
+          cleanupAllChat();
+          await signOutAccount();
+          state.userProfile = null;
+          state.user = null;
+          render();
+        },
+      }),
+    ]),
+    el('div', { className: 'sidebar-section' }, [
+      el('span', { className: 'sidebar-label', textContent: 'Channels & Rooms' }),
+      el('div', { id: 'chatRoomList', className: 'room-list' }, buildRoomListNodes()),
+    ]),
+    el('div', { className: 'sidebar-section' }, [
+      el('span', { className: 'sidebar-label', textContent: 'Private Message (DM)' }),
+      el(
+        'form',
+        {
+          className: 'mini-form',
+          onSubmit: async (e) => {
+            e.preventDefault();
+            if (state.roomActionBusy) return;
+            state.chatError = '';
+            state.chatSuccess = '';
+            state.roomActionBusy = true;
+            try {
+              const room = await startDirectMessage(state.userProfile, state.dmUsernameInput);
+              state.dmUsernameInput = '';
+              state.activeRoomId = room.partyId;
+              state.chatSuccess = `Opened private chat with @${room.partyName}.`;
+              syncChatSubscriptions();
+            } catch (err) {
+              state.chatError = readableError(err, 'Could not start private message.');
+            } finally {
+              state.roomActionBusy = false;
+              render();
+            }
+          },
+        },
+        [
+          dmInput,
+          el('button', {
+            type: 'submit',
+            className: 'dark-btn primary',
+            disabled: state.roomActionBusy,
+            textContent: 'DM',
+          }),
+        ]
+      ),
+    ]),
+    el('div', { className: 'sidebar-section' }, [
+      el('span', { className: 'sidebar-label', textContent: 'Create Party' }),
+      el(
+        'form',
+        {
+          className: 'mini-form',
+          onSubmit: async (e) => {
+            e.preventDefault();
+            if (state.roomActionBusy) return;
+            state.chatError = '';
+            state.chatSuccess = '';
+            state.roomActionBusy = true;
+            try {
+              const room = await createPartyRoom(state.userProfile, state.partyNameInput);
+              state.partyNameInput = '';
+              state.activeRoomId = room.partyId;
+              state.chatSuccess = `Party "${room.partyName}" created. Join code: ${room.joinCode}`;
+              syncChatSubscriptions();
+            } catch (err) {
+              state.chatError = readableError(err, 'Could not create party.');
+            } finally {
+              state.roomActionBusy = false;
+              render();
+            }
+          },
+        },
+        [
+          partyInput,
+          el('button', {
+            type: 'submit',
+            className: 'dark-btn primary',
+            disabled: state.roomActionBusy,
+            textContent: 'Create',
+          }),
+        ]
+      ),
+    ]),
+    el('div', { className: 'sidebar-section' }, [
+      el('span', { className: 'sidebar-label', textContent: 'Join Party by Code' }),
+      el(
+        'form',
+        {
+          className: 'mini-form',
+          onSubmit: async (e) => {
+            e.preventDefault();
+            if (state.roomActionBusy) return;
+            state.chatError = '';
+            state.chatSuccess = '';
+            state.roomActionBusy = true;
+            try {
+              const room = await joinPartyByCode(state.userProfile, state.joinCodeInput);
+              state.joinCodeInput = '';
+              state.activeRoomId = room.partyId;
+              state.chatSuccess = `Joined party "${room.partyName}".`;
+              syncChatSubscriptions();
+            } catch (err) {
+              state.chatError = readableError(err, 'Could not join party.');
+            } finally {
+              state.roomActionBusy = false;
+              render();
+            }
+          },
+        },
+        [
+          joinInput,
+          el('button', {
+            type: 'submit',
+            className: 'dark-btn',
+            disabled: state.roomActionBusy,
+            textContent: 'Join',
+          }),
+        ]
+      ),
+    ]),
+    state.chatError
+      ? el('div', { className: 'status-banner error', role: 'alert', textContent: state.chatError })
+      : null,
+    state.chatSuccess
+      ? el('div', { className: 'status-banner success', role: 'status', textContent: state.chatSuccess })
+      : null,
+  ]);
+
+  // Right stage header & invite/leave controls
+  const headerActions = [];
+  if (!isGlobal && activeRoom.kind === 'party' && activeRoom.joinCode) {
+    headerActions.push(
+      el('button', {
+        type: 'button',
+        className: 'dark-btn',
+        textContent: state.copiedCode ? 'Copied Code' : `Code: ${activeRoom.joinCode}`,
+        onClick: async () => {
+          try {
+            await navigator.clipboard.writeText(activeRoom.joinCode);
+            state.copiedCode = true;
+            render();
+            setTimeout(() => {
+              state.copiedCode = false;
+              render();
+            }, 1600);
+          } catch {
+            state.chatSuccess = `Share code: ${activeRoom.joinCode}`;
+            render();
+          }
+        },
+      })
+    );
+  }
+  if (!isGlobal && activeRoom.kind === 'party') {
+    headerActions.push(
+      el('button', {
+        type: 'button',
+        className: 'dark-btn',
+        textContent: 'Leave Party',
+        onClick: async () => {
+          state.chatError = '';
+          try {
+            await leavePartyRoom(state.userProfile.uid, activeRoom.partyId);
+            state.activeRoomId = 'global';
+            state.chatSuccess = `Left ${activeRoom.partyName}.`;
+            syncChatSubscriptions();
+            render();
+          } catch (err) {
+            state.chatError = readableError(err, 'Could not leave party.');
+            render();
+          }
+        },
+      })
+    );
+  }
+
+  let memberStrip = null;
+  if (!isGlobal) {
+    const inviteInput = el('input', {
+      type: 'text',
+      className: 'field-input mono',
+      placeholder: 'Invite @username...',
+      'aria-label': 'Invite user by username',
+      value: state.inviteUsernameInput,
+    });
+    inviteInput.addEventListener('input', (e) => {
+      state.inviteUsernameInput = e.target.value;
+    });
+
+    memberStrip = el('div', { id: 'chatMembersStrip', className: 'member-strip' }, [
+      el('span', { id: 'chatMembersText', className: 'member-names', textContent: buildMembersSummaryText() }),
+      activeRoom.kind === 'party' && isCurrentUserOwner
+        ? el(
+            'form',
+            {
+              className: 'mini-form',
+              style: 'width:240px;max-width:100%;',
+              onSubmit: async (e) => {
+                e.preventDefault();
+                state.chatError = '';
+                state.chatSuccess = '';
+                try {
+                  const target = state.inviteUsernameInput.trim();
+                  await inviteUserToParty(activeRoom, target);
+                  state.inviteUsernameInput = '';
+                  state.chatSuccess = `Invited @${target} to ${activeRoom.partyName}.`;
+                  render();
+                } catch (err) {
+                  state.chatError = readableError(err, 'Could not invite user.');
+                  render();
+                }
+              },
+            },
+            [
+              inviteInput,
+              el('button', { type: 'submit', className: 'dark-btn primary', textContent: 'Invite' }),
+            ]
+          )
+        : null,
+    ]);
+  }
+
+  const msgInput = el('input', {
+    id: 'chatMessageInput',
+    type: 'text',
+    className: 'field-input',
+    placeholder: isGlobal
+      ? 'Message everybody...'
+      : activeRoom.kind === 'dm'
+        ? `Message @${activeRoom.partyName}...`
+        : `Message ${activeRoom.partyName}...`,
+    maxlength: '500',
+    value: state.messageDraft,
+  });
+  msgInput.addEventListener('input', (e) => {
+    state.messageDraft = e.target.value;
+  });
+
+  const feedEl = el('div', { id: 'chatFeed', className: 'chat-feed' }, buildMessageNodes());
+  queueMicrotask(() => {
+    feedEl.scrollTop = feedEl.scrollHeight;
+  });
+
+  const stage = el('section', { className: 'chat-stage', 'aria-label': 'Messages room' }, [
+    el('div', { className: 'chat-header' }, [
+      el('div', {}, [
+        el('h2', {
+          className: 'chat-header-title',
+          textContent: isGlobal
+            ? 'Everybody (Global Chat)'
+            : activeRoom.kind === 'dm'
+              ? `Private Chat · @${activeRoom.partyName}`
+              : `Party · ${activeRoom.partyName}`,
+        }),
+        el('p', {
+          className: 'chat-header-sub',
+          textContent: isGlobal
+            ? 'Visible to all signed-in ArcadeVault players'
+            : activeRoom.kind === 'dm'
+              ? 'Private 1-on-1 direct messages'
+              : 'Private party room · Invite friends by username or share the join code',
+        }),
+      ]),
+      headerActions.length > 0 ? el('div', { className: 'chat-header-actions' }, headerActions) : null,
+    ]),
+    memberStrip,
+    feedEl,
+    el(
+      'form',
+      {
+        className: 'chat-composer',
+        onSubmit: async (e) => {
+          e.preventDefault();
+          const draft = state.messageDraft.trim();
+          if (!draft) return;
+          state.chatError = '';
+          state.messageDraft = '';
+          msgInput.value = '';
+          try {
+            if (isGlobal) {
+              await sendGlobalMessage(state.userProfile, draft);
+            } else {
+              await sendPartyMessage(activeRoom.partyId, state.userProfile, draft);
+            }
+          } catch (err) {
+            state.messageDraft = draft;
+            msgInput.value = draft;
+            state.chatError = readableError(err, 'Could not send message.');
+            render();
+          }
+        },
+      },
+      [
+        msgInput,
+        el('button', { type: 'submit', className: 'btn-primary', textContent: 'Send' }),
+      ]
+    ),
+  ]);
+
+  return el('section', { className: 'chat-layout' }, [sidebar, stage]);
+}
+
 function render() {
   updateNavActiveStates();
   const allGames = getAllGames();
-  footerCountEl.textContent = `${allGames.length} games loaded · Press ~ for Study Cover`;
+  const accountLabel = state.userProfile ? ` · @${state.userProfile.username}` : '';
+  footerCountEl.textContent = `${allGames.length} games loaded${accountLabel} · Press ~ for Study Cover`;
 
   mainEl.innerHTML = '';
   const activeGame = allGames.find((g) => g.id === state.activeGameId) || null;
 
   if (activeGame) {
     for (const child of renderPlayer(activeGame, allGames)) mainEl.appendChild(child);
+  } else if (state.activeTab === 'messages') {
+    mainEl.appendChild(renderMessagesPanel());
   } else if (state.activeTab === 'json') {
     mainEl.appendChild(renderJsonPanel(allGames));
   } else {
@@ -787,6 +1655,29 @@ window.addEventListener('keydown', (e) => {
 });
 
 async function init() {
+  subscribeAuth(async (firebaseUser) => {
+    state.user = firebaseUser;
+    if (!firebaseUser) {
+      state.userProfile = null;
+      cleanupAllChat();
+      state.authReady = true;
+      render();
+      return;
+    }
+
+    if (!state.authBusy) {
+      try {
+        const profile = await fetchUserProfile(firebaseUser.uid);
+        state.userProfile = profile;
+      } catch {
+        state.userProfile = null;
+      }
+    }
+    state.authReady = true;
+    syncChatSubscriptions();
+    render();
+  });
+
   render();
   try {
     const res = await fetch('./games.json');
