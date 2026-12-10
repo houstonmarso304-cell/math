@@ -639,6 +639,23 @@ function renderLibrary(allGames) {
     gridArea = el('div', { className: 'state-box' }, [
       el('h2', { style: 'color:#E11D48;', textContent: state.loadError }),
     ]);
+  } else if (allGames.length === 0) {
+    gridArea = el('div', { className: 'state-box' }, [
+      el('h2', { textContent: 'No games in catalog yet' }),
+      el('p', {
+        textContent: 'Add iframe game entries to games.json or use the JSON Catalog tab to add your first game.',
+      }),
+      el(
+        'div',
+        { style: 'margin-top:18px;' },
+        el('button', {
+          type: 'button',
+          className: 'btn-primary',
+          textContent: 'Open JSON Catalog',
+          onClick: () => selectTab('json'),
+        })
+      ),
+    ]);
   } else if (list.length === 0) {
     const emptyTitle =
       state.activeTab === 'favorites'
