@@ -165,6 +165,168 @@ function buildPolytrackArtwork() {
   return svg;
 }
 
+function extractUrlFromInput(raw) {
+  let text = String(raw || '').trim();
+  if (!text) return '';
+
+  if (/^<iframe\b/i.test(text) || /\bsrc\s*=\s*["']/i.test(text)) {
+    const match = text.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+    if (match && match[1]) {
+      text = match[1].trim();
+    }
+  }
+
+  text = text.replace(/&amp;/gi, '&');
+
+  if (text.startsWith('./') || text.startsWith('/')) {
+    return text;
+  }
+
+  if (/^(javascript|data|vbscript|file):/i.test(text)) {
+    return '';
+  }
+
+  if (!/^https?:\/\//i.test(text)) {
+    if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(:\d+)?(\/.*)?$/.test(text)) {
+      text = `https://${text}`;
+    } else {
+      return '';
+    }
+  }
+
+  try {
+    const parsed = new URL(text);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function getHostnameLabel(src) {
+  if (!src) return 'Local iframe';
+  if (src.startsWith('./') || src.startsWith('/')) return 'Local iframe';
+  try {
+    return new URL(src).hostname.replace(/^www\./i, '');
+  } catch {
+    return 'External iframe';
+  }
+}
+
+function deriveTitleFromUrl(src) {
+  if (!src) return 'Custom Website';
+  if (src.startsWith('./') || src.startsWith('/')) {
+    const seg = src.split('/').filter(Boolean).pop() || 'Local Game';
+    const cleaned = seg.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ').trim();
+    return cleaned ? cleaned.replace(/\b\w/g, (c) => c.toUpperCase()) : 'Local Game';
+  }
+  try {
+    const parsed = new URL(src);
+    const genericSegments = new Set([
+      'index',
+      'index.html',
+      'play',
+      'game',
+      'games',
+      'embed',
+      'html5',
+      'app',
+    ]);
+    const segments = parsed.pathname
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    let candidate = '';
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const noExt = segments[i].replace(/\.(html?|php|aspx?)$/i, '');
+      if (noExt && !genericSegments.has(noExt.toLowerCase())) {
+        candidate = noExt;
+        break;
+      }
+    }
+
+    if (!candidate) {
+      const host = parsed.hostname.replace(/^www\./i, '');
+      const parts = host.split('.');
+      if (host.endsWith('.github.io') && parts.length >= 3) {
+        candidate = parts[0];
+      } else if (parts.length >= 2) {
+        candidate =
+          parts[parts.length - 2] === 'co' && parts.length >= 3
+            ? parts[parts.length - 3]
+            : parts[0];
+      } else {
+        candidate = host;
+      }
+    }
+
+    const words = decodeURIComponent(candidate)
+      .replace(/[-_]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!words) return parsed.hostname.replace(/^www\./i, '');
+    return words.replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 48);
+  } catch {
+    return 'Custom Website';
+  }
+}
+
+function addWebsiteByLink({ urlRaw, titleRaw = '', category = 'Arcade', controls = '', description = '' }) {
+  const cleanSrc = extractUrlFromInput(urlRaw);
+  if (!cleanSrc) {
+    throw new Error('Enter a valid website link (like https://example.com or example.com/game).');
+  }
+
+  const existing = getAllGames().find((g) => g.iframe?.src === cleanSrc);
+  if (existing) {
+    return { game: existing, duplicate: true };
+  }
+
+  const cleanTitle = titleRaw.trim() || deriveTitleFromUrl(cleanSrc);
+  const host = getHostnameLabel(cleanSrc);
+  const slug =
+    cleanTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '') || 'custom-site';
+
+  const newGame = {
+    id: `${slug}-${Date.now().toString(36)}`,
+    title: cleanTitle,
+    category: category || 'Arcade',
+    description: description.trim() || `Embedded game website from ${host}.`,
+    controls: controls.trim() || 'Keyboard or mouse',
+    iframe: {
+      src: cleanSrc,
+      title: cleanTitle,
+      allow: 'fullscreen; autoplay; gamepad',
+    },
+    aspectRatio: '16:9',
+    isCustom: true,
+  };
+
+  state.customGames = [...state.customGames, newGame];
+  writeStoredList(CUSTOM_GAMES_KEY, state.customGames);
+  return { game: newGame, duplicate: false };
+}
+
+function removeCustomGame(gameId) {
+  state.customGames = state.customGames.filter((item) => item.id !== gameId);
+  writeStoredList(CUSTOM_GAMES_KEY, state.customGames);
+  if (state.activeGameId === gameId) {
+    state.activeGameId = null;
+  }
+  if (state.quickLinkAddedGameId === gameId) {
+    state.quickLinkAddedGameId = null;
+    state.quickLinkSuccess = '';
+  }
+  render();
+}
+
 function buildGameArtwork(game) {
   if (game.id === 'polytrack' && !game.thumbnail) {
     return buildPolytrackArtwork();
@@ -196,8 +358,9 @@ function buildGameArtwork(game) {
     return img;
   }
   return el('div', { className: 'artwork-fallback' }, [
-    svgIcon(['M6 12h4m-2-2v4m7-2h.01M18 10h.01', 'M4 8a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4Z'], 28),
+    svgIcon(['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z', 'M2 12h20', 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z'], 28),
     el('span', { textContent: game.title }),
+    el('span', { className: 'artwork-host', textContent: getHostnameLabel(game.iframe?.src) }),
   ]);
 }
 
@@ -216,6 +379,10 @@ const state = {
   reloadKey: 0,
   jsonError: '',
   copied: false,
+  quickLinkInput: '',
+  quickLinkError: '',
+  quickLinkSuccess: '',
+  quickLinkAddedGameId: null,
   // Auth & Messaging state
   authReady: false,
   user: null,
@@ -567,15 +734,15 @@ function renderJsonPanel(allGames) {
     2
   );
 
-  const titleInput = el('input', { id: 'game-title', type: 'text', className: 'field-input', placeholder: 'Space Drift' });
+  const titleInput = el('input', { id: 'game-title', type: 'text', className: 'field-input', placeholder: 'Optional (auto-named from link)' });
   const catSelect = el(
     'select',
     { id: 'game-category', className: 'field-input' },
     ['Arcade', 'Puzzle', 'Action', 'Logic'].map((c) => el('option', { value: c, textContent: c }))
   );
   const controlsInput = el('input', { id: 'game-controls', type: 'text', className: 'field-input', placeholder: 'WASD · Space' });
-  const srcInput = el('input', { id: 'game-src', type: 'text', className: 'field-input mono', placeholder: './games/snake.html or https://...' });
-  const descInput = el('textarea', { id: 'game-desc', rows: '2', className: 'field-input', placeholder: 'Brief overview of how the game plays.' });
+  const srcInput = el('input', { id: 'game-src', type: 'text', className: 'field-input mono', placeholder: 'https://... or <iframe src="...">', required: true });
+  const descInput = el('textarea', { id: 'game-desc', rows: '2', className: 'field-input', placeholder: 'Optional short overview.' });
   const errNode = state.jsonError ? el('p', { className: 'form-error', role: 'alert', textContent: state.jsonError }) : null;
 
   const form = el(
@@ -584,62 +751,34 @@ function renderJsonPanel(allGames) {
       className: 'form-stack',
       onSubmit: (e) => {
         e.preventDefault();
-        const cleanTitle = titleInput.value.trim();
-        const cleanSrc = srcInput.value.trim();
-        if (!cleanTitle) {
-          state.jsonError = 'Enter a game title.';
-          render();
-          return;
-        }
-        const isRelative = cleanSrc.startsWith('./') || cleanSrc.startsWith('/');
-        let isValidHttp = false;
         try {
-          const parsed = new URL(cleanSrc);
-          isValidHttp = parsed.protocol === 'https:' || parsed.protocol === 'http:';
-        } catch {
-          isValidHttp = false;
-        }
-        if (!isRelative && !isValidHttp) {
-          state.jsonError = 'Iframe URL must start with ./, /, or https://.';
-          render();
-          return;
-        }
-        state.jsonError = '';
-        const slug =
-          cleanTitle
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '-')
-            .replace(/(^-|-$)/g, '') || 'custom-game';
-
-        state.customGames = [
-          ...state.customGames,
-          {
-            id: `${slug}-${Date.now().toString(36)}`,
-            title: cleanTitle,
+          const { duplicate } = addWebsiteByLink({
+            urlRaw: srcInput.value,
+            titleRaw: titleInput.value,
             category: catSelect.value,
-            description: descInput.value.trim() || 'Custom iframe game added to your local JSON catalog.',
-            controls: controlsInput.value.trim() || 'Keyboard or mouse',
-            iframe: {
-              src: cleanSrc,
-              title: cleanTitle,
-              allow: 'fullscreen',
-              sandbox: 'allow-scripts allow-same-origin allow-forms',
-            },
-            aspectRatio: '4:3',
-            isCustom: true,
-          },
-        ];
-        writeStoredList(CUSTOM_GAMES_KEY, state.customGames);
-        render();
+            controls: controlsInput.value,
+            description: descInput.value,
+          });
+          if (duplicate) {
+            state.jsonError = 'That website link is already in your catalog.';
+            render();
+            return;
+          }
+          state.jsonError = '';
+          render();
+        } catch (err) {
+          state.jsonError = readableError(err, 'Enter a valid website link.');
+          render();
+        }
       },
     },
     [
-      el('div', {}, [el('label', { for: 'game-title', className: 'field-label', textContent: 'Title' }), titleInput]),
+      el('div', {}, [el('label', { for: 'game-src', className: 'field-label', textContent: 'Game Website Link (Required)' }), srcInput]),
+      el('div', {}, [el('label', { for: 'game-title', className: 'field-label', textContent: 'Title (Optional)' }), titleInput]),
       el('div', { className: 'form-row-2' }, [
         el('div', {}, [el('label', { for: 'game-category', className: 'field-label', textContent: 'Category' }), catSelect]),
         el('div', {}, [el('label', { for: 'game-controls', className: 'field-label', textContent: 'Controls' }), controlsInput]),
       ]),
-      el('div', {}, [el('label', { for: 'game-src', className: 'field-label', textContent: 'Iframe Source URL' }), srcInput]),
       el('div', {}, [el('label', { for: 'game-desc', className: 'field-label', textContent: 'Short Description' }), descInput]),
       errNode,
       el(
@@ -673,11 +812,7 @@ function renderJsonPanel(allGames) {
                     type: 'button',
                     className: 'fav-btn',
                     'aria-label': `Remove ${cg.title}`,
-                    onClick: () => {
-                      state.customGames = state.customGames.filter((item) => item.id !== cg.id);
-                      writeStoredList(CUSTOM_GAMES_KEY, state.customGames);
-                      render();
-                    },
+                    onClick: () => removeCustomGame(cg.id),
                   },
                   svgIcon(['M3 6h18', 'M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6', 'M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'], 15)
                 ),
@@ -796,6 +931,81 @@ function renderLibrary(allGames) {
     nodes.push(hero);
   }
 
+  if (state.activeTab === 'all') {
+    const linkInput = el('input', {
+      id: 'quick-website-link',
+      type: 'text',
+      className: 'field-input mono',
+      placeholder: 'Paste a game website link (e.g. https://... or site.com/game)',
+      'aria-label': 'Game website link',
+      value: state.quickLinkInput,
+    });
+    linkInput.addEventListener('input', (e) => {
+      state.quickLinkInput = e.target.value;
+    });
+
+    const addedGame = state.quickLinkAddedGameId
+      ? allGames.find((g) => g.id === state.quickLinkAddedGameId) || null
+      : null;
+
+    const quickAddBar = el('section', { className: 'quick-add-bar', 'aria-label': 'Add game by link' }, [
+      el('div', { className: 'quick-add-head' }, [
+        el('label', { for: 'quick-website-link', className: 'quick-add-title', textContent: 'Add Any Game Website by Link' }),
+        el('span', { className: 'quick-add-hint', textContent: 'Title and domain are detected automatically from the URL' }),
+      ]),
+      el(
+        'form',
+        {
+          className: 'quick-add-form',
+          onSubmit: (e) => {
+            e.preventDefault();
+            state.quickLinkError = '';
+            state.quickLinkSuccess = '';
+            try {
+              const { game, duplicate } = addWebsiteByLink({ urlRaw: state.quickLinkInput });
+              state.quickLinkInput = '';
+              state.categoryFilter = 'All';
+              state.searchQuery = '';
+              state.quickLinkAddedGameId = game.id;
+              state.quickLinkSuccess = duplicate
+                ? `"${game.title}" is already in your library.`
+                : `Added "${game.title}" from ${getHostnameLabel(game.iframe.src)}.`;
+              render();
+            } catch (err) {
+              state.quickLinkError = readableError(err, 'Enter a valid website link.');
+              render();
+            }
+          },
+        },
+        [
+          linkInput,
+          el(
+            'button',
+            { type: 'submit', className: 'btn-primary' },
+            [svgIcon('M12 5v14m-7-7h14', 15), 'Add Website']
+          ),
+        ]
+      ),
+      state.quickLinkError
+        ? el('div', { className: 'status-banner error', role: 'alert', textContent: state.quickLinkError })
+        : null,
+      state.quickLinkSuccess
+        ? el('div', { className: 'status-banner success quick-add-status', role: 'status' }, [
+            el('span', { textContent: state.quickLinkSuccess }),
+            addedGame
+              ? el('button', {
+                  type: 'button',
+                  className: 'dark-btn primary',
+                  textContent: `Play ${addedGame.title}`,
+                  onClick: () => playGame(addedGame),
+                })
+              : null,
+          ])
+        : null,
+    ]);
+    nodes.push(quickAddBar);
+  }
+
   let list = allGames;
   if (state.activeTab === 'favorites') {
     list = list.filter((g) => state.favorites.includes(g.id));
@@ -871,18 +1081,8 @@ function renderLibrary(allGames) {
     gridArea = el('div', { className: 'state-box' }, [
       el('h2', { textContent: 'No games in catalog yet' }),
       el('p', {
-        textContent: 'Add iframe game entries to games.json or use the JSON Catalog tab to add your first game.',
+        textContent: 'Paste any game link above or use the JSON Catalog tab to add your first game.',
       }),
-      el(
-        'div',
-        { style: 'margin-top:18px;' },
-        el('button', {
-          type: 'button',
-          className: 'btn-primary',
-          textContent: 'Open JSON Catalog',
-          onClick: () => selectTab('json'),
-        })
-      ),
     ]);
   } else if (list.length === 0) {
     const emptyTitle =
@@ -916,7 +1116,7 @@ function renderLibrary(allGames) {
                 el('span', { 'aria-hidden': 'true', textContent: '·' }),
                 el('span', {
                   textContent: game.isCustom
-                    ? 'Custom iframe'
+                    ? getHostnameLabel(game.iframe?.src)
                     : /^https?:\/\//i.test(game.iframe?.src || '')
                       ? 'External iframe'
                       : 'Local iframe',
@@ -930,16 +1130,30 @@ function renderLibrary(allGames) {
                 svgIcon('M6 3l14 9-14 9V3z', 14, true),
                 'Play Game',
               ]),
-              el(
-                'button',
-                {
-                  type: 'button',
-                  className: `fav-btn ${isFav ? 'saved' : ''}`,
-                  'aria-label': isFav ? `Remove ${game.title} from favorites` : `Save ${game.title} to favorites`,
-                  onClick: () => toggleFavorite(game.id),
-                },
-                svgIcon('M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z', 16, isFav)
-              ),
+              el('div', { className: 'card-footer-actions' }, [
+                game.isCustom
+                  ? el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'fav-btn',
+                        'aria-label': `Remove ${game.title}`,
+                        onClick: () => removeCustomGame(game.id),
+                      },
+                      svgIcon(['M3 6h18', 'M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6', 'M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'], 15)
+                    )
+                  : null,
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: `fav-btn ${isFav ? 'saved' : ''}`,
+                    'aria-label': isFav ? `Remove ${game.title} from favorites` : `Save ${game.title} to favorites`,
+                    onClick: () => toggleFavorite(game.id),
+                  },
+                  svgIcon('M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z', 16, isFav)
+                ),
+              ]),
             ]),
           ]),
         ]);
