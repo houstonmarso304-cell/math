@@ -7,13 +7,13 @@
       "description": "Steer the emerald serpent across the grid, collect energy orbs, and outrun your own tail.",
       "controls": "Arrows or WASD · P to pause",
       "iframe": {
-        "src": "/games/snake.html",
+        "src": "./games/snake.html",
         "title": "Grid Snake",
         "allow": "fullscreen",
         "sandbox": "allow-scripts allow-same-origin"
       },
       "aspectRatio": "4:3",
-      "thumbnail": "/src/assets/images/cover_neon_snake_1796863166561.jpg",
+      "thumbnail": "./src/assets/images/cover_neon_snake_1796863166561.jpg",
       "featured": true
     },
     {
@@ -23,13 +23,13 @@
       "description": "Rotate and drop falling geometric blocks to clear horizontal rows before the stack tops out.",
       "controls": "Arrows to move · Up to rotate · Space to drop",
       "iframe": {
-        "src": "/games/block-stack.html",
+        "src": "./games/block-stack.html",
         "title": "Block Stack",
         "allow": "fullscreen",
         "sandbox": "allow-scripts allow-same-origin"
       },
       "aspectRatio": "4:3",
-      "thumbnail": "/src/assets/images/cover_block_stack_1796863166581.jpg",
+      "thumbnail": "./src/assets/images/cover_block_stack_1796863166581.jpg",
       "featured": false
     },
     {
@@ -39,13 +39,13 @@
       "description": "Slide matching numbered ceramic tiles across a 4x4 tray to combine powers of two up to 2048.",
       "controls": "Arrows, WASD, or swipe · Undo supported",
       "iframe": {
-        "src": "/games/2048.html",
+        "src": "./games/2048.html",
         "title": "2048 Ceramic",
         "allow": "fullscreen",
         "sandbox": "allow-scripts allow-same-origin"
       },
       "aspectRatio": "4:3",
-      "thumbnail": "/src/assets/images/cover_2048_tiles_1796863166668.jpg",
+      "thumbnail": "./src/assets/images/cover_2048_tiles_1796863166668.jpg",
       "featured": false
     },
     {
@@ -55,13 +55,13 @@
       "description": "Deflect the kinetic sphere off your paddle to shatter layered brick formations across escalating stages.",
       "controls": "Mouse cursor or Left/Right arrows",
       "iframe": {
-        "src": "/games/brick-breaker.html",
+        "src": "./games/brick-breaker.html",
         "title": "Brick Breaker",
         "allow": "fullscreen",
         "sandbox": "allow-scripts allow-same-origin"
       },
       "aspectRatio": "4:3",
-      "thumbnail": "/src/assets/images/cover_brick_breaker_1796863166481.jpg",
+      "thumbnail": "./src/assets/images/cover_brick_breaker_1796863166481.jpg",
       "featured": false
     },
     {
@@ -71,13 +71,13 @@
       "description": "Deduce hidden mine locations from numeric adjacency clues across 9x9 and 14x14 tactical grids.",
       "controls": "Left-click reveal · Right-click or Flag toggle",
       "iframe": {
-        "src": "/games/minesweeper.html",
+        "src": "./games/minesweeper.html",
         "title": "Mine Grid",
         "allow": "fullscreen",
         "sandbox": "allow-scripts allow-same-origin"
       },
       "aspectRatio": "4:3",
-      "thumbnail": "/src/assets/images/cover_minesweeper_1796863167101.jpg",
+      "thumbnail": "./src/assets/images/cover_minesweeper_1796863167101.jpg",
       "featured": false
     },
     {
@@ -87,13 +87,13 @@
       "description": "Pilot a triangular starcraft through drifting polygonal asteroid fields and clear consecutive waves.",
       "controls": "Left/Right rotate · Up thrust · Space fire",
       "iframe": {
-        "src": "/games/asteroids.html",
+        "src": "./games/asteroids.html",
         "title": "Vector Asteroids",
         "allow": "fullscreen",
         "sandbox": "allow-scripts allow-same-origin"
       },
       "aspectRatio": "4:3",
-      "thumbnail": "/src/assets/images/cover_asteroids_1796863166702.jpg",
+      "thumbnail": "./src/assets/images/cover_asteroids_1796863166702.jpg",
       "featured": false
     },
     {
@@ -103,7 +103,7 @@
       "description": "Time each mid-air flap cleanly to thread the narrow gaps between emerald sky pillars.",
       "controls": "Click, tap, or Spacebar to flap",
       "iframe": {
-        "src": "/games/flappy-hop.html",
+        "src": "./games/flappy-hop.html",
         "title": "Sky Hop",
         "allow": "fullscreen",
         "sandbox": "allow-scripts allow-same-origin"
@@ -119,7 +119,7 @@
       "description": "Flip geometric symbol cards two at a time and clear the entire 16-card board in minimal moves.",
       "controls": "Click or tap cards to flip",
       "iframe": {
-        "src": "/games/memory-match.html",
+        "src": "./games/memory-match.html",
         "title": "Pattern Match",
         "allow": "fullscreen",
         "sandbox": "allow-scripts allow-same-origin"
