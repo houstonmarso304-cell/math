@@ -1,3 +1,18 @@
 {
-  "games": []
+  "games": [
+    {
+      "id": "polytrack",
+      "title": "PolyTrack",
+      "category": "Action",
+      "description": "High-speed low-poly time-trial racing game.",
+      "controls": "WASD or Arrow keys · R to restart",
+      "iframe": {
+        "src": "https://polytrack.game-files.crazygames.com/gameframe/up-aps/aps-script-1.4.21.html?game_slug=polytrack&apsType=iframe",
+        "title": "PolyTrack",
+        "allow": "fullscreen; autoplay; gamepad"
+      },
+      "aspectRatio": "16:9",
+      "featured": true
+    }
+  ]
 }

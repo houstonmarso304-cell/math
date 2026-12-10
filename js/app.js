@@ -227,7 +227,7 @@ function renderPlayer(game, allGames) {
     src: game.iframe.src,
     title: game.iframe.title || game.title,
     allow: game.iframe.allow || 'fullscreen',
-    sandbox: game.iframe.sandbox || 'allow-scripts allow-same-origin',
+    sandbox: game.iframe.sandbox || undefined,
   });
 
   const focusFrame = () => {
@@ -686,7 +686,13 @@ function renderLibrary(allGames) {
               el('div', { className: 'card-meta' }, [
                 el('span', { textContent: game.category }),
                 el('span', { 'aria-hidden': 'true', textContent: '·' }),
-                el('span', { textContent: game.isCustom ? 'Custom iframe' : 'Local iframe' }),
+                el('span', {
+                  textContent: game.isCustom
+                    ? 'Custom iframe'
+                    : /^https?:\/\//i.test(game.iframe?.src || '')
+                      ? 'External iframe'
+                      : 'Local iframe',
+                }),
               ]),
               el('h2', {}, el('button', { type: 'button', className: 'card-title-btn', textContent: game.title, onClick: () => playGame(game) })),
               el('p', { className: 'card-desc', textContent: game.description }),
