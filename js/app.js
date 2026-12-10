@@ -116,7 +116,36 @@ function buildPatternArtwork() {
   );
 }
 
+function buildPolytrackArtwork() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 400 300');
+  svg.setAttribute('width', '100%');
+  svg.setAttribute('height', '100%');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="ptSky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#0f172a" />
+        <stop offset="100%" stop-color="#1e293b" />
+      </linearGradient>
+    </defs>
+    <rect width="400" height="300" fill="url(#ptSky)" />
+    <polygon points="0,190 95,120 180,190" fill="#334155" />
+    <polygon points="150,190 250,105 340,190" fill="#475569" />
+    <polygon points="280,190 365,130 400,190" fill="#334155" />
+    <polygon points="0,190 400,190 400,300 0,300" fill="#0b1220" />
+    <polygon points="172,190 228,190 325,300 75,300" fill="#1e293b" />
+    <polygon points="196,190 204,190 212,300 188,300" fill="#10b981" />
+    <polygon points="175,245 225,245 236,262 164,262" fill="#f59e0b" />
+    <polygon points="183,234 217,234 224,245 176,245" fill="#fbbf24" />
+  `;
+  return svg;
+}
+
 function buildGameArtwork(game) {
+  if (game.id === 'polytrack' && !game.thumbnail) {
+    return buildPolytrackArtwork();
+  }
   if (game.id === 'sky-hop' && !game.thumbnail) {
     return buildSkyHopArtwork();
   }
@@ -226,7 +255,8 @@ function renderPlayer(game, allGames) {
     className: 'game-iframe',
     src: game.iframe.src,
     title: game.iframe.title || game.title,
-    allow: game.iframe.allow || 'fullscreen',
+    allow: game.iframe.allow || 'fullscreen; autoplay; gamepad',
+    allowfullscreen: true,
     sandbox: game.iframe.sandbox || undefined,
   });
 

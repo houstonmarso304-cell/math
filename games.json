@@ -4,10 +4,10 @@
       "id": "polytrack",
       "title": "PolyTrack",
       "category": "Action",
-      "description": "High-speed low-poly time-trial racing game.",
+      "description": "High-speed low-poly time-trial racing with loops, jumps, and track editor.",
       "controls": "WASD or Arrow keys · R to restart",
       "iframe": {
-        "src": "https://polytrack.game-files.crazygames.com/gameframe/up-aps/aps-script-1.4.21.html?game_slug=polytrack&apsType=iframe",
+        "src": "https://stuffed18.github.io/polytrack-0.4.1/",
         "title": "PolyTrack",
         "allow": "fullscreen; autoplay; gamepad"
       },
